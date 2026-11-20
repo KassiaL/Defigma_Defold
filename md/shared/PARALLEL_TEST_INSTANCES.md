@@ -16,6 +16,7 @@ The scripts are shared the same way: `build_shell/test/test_instance.sh`, `build
 - Never build two branches in one directory. `bob` and the build scripts write `build/`, `.internal/` and `bundles/` (plus the files listed in `md/TEST_INSTANCES.md`); two builds in one directory clobber each other and the damage shows up later as an unexplained runtime error.
 - The integration branch is `dev` in every project unless the user explicitly requests another branch. A branch name recorded in older project documentation is not an instruction to use another branch.
 - When the task is done and verified, merge it into the integration branch (see `Merging the work back`).
+- Close every game an agent started as soon as the check no longer needs it, without being asked: the instance of `test_instance.sh` (`game.close_engine()`, or `build_shell/test/run-test-env --stop <name>` when the bridge no longer answers), the extra engines of a test, the instances on test hosts, and the Defigma twin of a worktree that is merged (`agent_worktree_clean.sh`). Nothing of a finished task keeps running: before the final answer check `run-test-env --list` and the processes of the bundles of the checkout; an engine is left running only while the next step of the same task drives it.
 
 ## Creating the checkout
 
@@ -127,7 +128,7 @@ game = engine.connect(<ENGINE_PORT>)
 
 Never call `editor.open_project`, `project.build_and_run`, `project.clean_build_and_run` or `project.connect_engine` unless I ask for an editor build: in a worktree the editor either builds the main checkout or starts a second editor on the worktree, it never runs the `test_instance.sh` bundle, and it cannot move the build to a test host.
 
-Stop an instance through the bridge, never with `kill`: `game.close_engine()` posts `@system/exit` to the engine, so it shuts itself down.
+Stop an instance through the bridge, never with `kill`: `game.close_engine()` posts `@system/exit` to the engine, so it shuts itself down. Do it at the end of every check (see `Rules`): a game left running holds RAM, the GPU and its test display for nothing.
 
 Rebuild with `build_shell/test/test_instance.sh` after every Lua or resource change: the script stops the previous engine of that checkout itself and starts the new bundle. Hot reload through the editor is not an option here, and it invalidates registered bridge commands anyway.
 
