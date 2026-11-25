@@ -49,13 +49,19 @@ Figma is reached only through Figma Bridge (`~/figma_plugins/FigmaBridge/figma.p
 
 This is the only model-selection policy. The orchestrator selects models only through the settings and roles in this block; other project documents and agent definitions describe procedures, not model assignments. Edit the settings here to change the routing:
 
-```text
-CHECK_MODEL: haiku
-CODE_MODEL: sonnet
-DESIGN_MODEL: opus
-REVIEW_MODEL: opus
-HARD_MODEL: opus
-```
+Select the column for the active agent runtime. Claude Code uses Claude models; Codex uses the corresponding GPT models. Prefer the least expensive role that fits the task; escalate only under the rules below.
+
+| Setting | Claude Code | Codex |
+| --- | --- | --- |
+| `CHECK_MODEL` | `haiku` | `gpt-6-luna` |
+| `CODE_MODEL` | `sonnet` | `gpt-6.1-sol` |
+| `DESIGN_MODEL` | `opus` | `gpt-6.1-sol` |
+| `REVIEW_MODEL` | `opus` | `gpt-6.1-sol` |
+| `HARD_MODEL` | `opus` | `gpt-6.1-sol` |
+
+Codex must not use Astra or any model above `gpt-6.1-sol`.
+
+In Codex, pass `fork_turns="none"` when selecting a worker model and provide a self-contained assignment. Use low reasoning effort for supplied check procedures, medium for routine implementation, and high for design, independent review and hard investigations.
 
 | Setting | Use it for |
 | --- | --- |
@@ -70,7 +76,7 @@ HARD_MODEL: opus
 - Give a check worker the checkout, engine port (or permission to run `test_instance.sh`), exact scripts or screen/input steps, expected states/values, evidence directory and report format. Batch related build/check/capture steps into one assignment. The worker may write a short capture driver using the supplied steps, but does not change game code, invent missing acceptance criteria, weaken checks, or judge subjective quality.
 - On a failed check, return its name, expected/actual values, the relevant error excerpt and the full log/evidence paths to the code owner. An incomplete check is reported as incomplete, never passed. Do not retry a failing command blindly or treat a nonzero exit as success. Build exit code 3 stops the runtime check under the existing build rules. The code owner diagnoses and fixes the failure, then returns the relevant procedure to the check worker. Escalate unresolved investigations to the hard-task owner with the attempted fixes and the concrete remaining question; use that owner from the start for the hard-task categories above.
 - Keep the orchestrator's context clean. Workers retain raw logs, scene dumps, screenshots and video on disk and return only verdicts, relevant failure excerpts, changed files/commit, and absolute evidence paths. Motion evidence includes the original clip and timestamped frames/contact sheets; the reviewer can inspect the clip or request more frames when needed. Forward evidence by path rather than opening it merely to relay it. Only one worker builds or drives a checkout at a time.
-- Run at most 3 executors on `opus` concurrently unless the user names another number; reviewers do not count. Give one executor one independent unit of work rather than one step. All workers follow the same worktree, skill, diagnostics, build and documentation rules. Functional checks, code review and visual review remain separate responsibilities.
+- Run at most 3 executors on `opus` (Claude Code) or `gpt-6.1-sol` (Codex) concurrently unless the user names another number; reviewers do not count. Give one executor one independent unit of work rather than one step. All workers follow the same worktree, skill, diagnostics, build and documentation rules. Functional checks, code review and visual review remain separate responsibilities.
 
 ## Showing the result
 
