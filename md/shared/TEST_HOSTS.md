@@ -5,7 +5,7 @@
 - сборка `build_shell/test/test_instance.sh` уходит на свободный компьютер, когда на текущем меньше 6144 MB
   свободной RAM; с `TEST_SOUND=1` (задача проверяет звук) — только на Linux, на Mac и Windows тестовая игра
   молчит (подробности — раздел `Test hosts` в `md/shared/PARALLEL_TEST_INSTANCES.md`);
-- с любого компьютера на любой другой можно зайти по SSH по его имени: `ssh macbookair`, `ssh sergey`,
+- с любого компьютера на любой другой можно зайти по SSH по его имени: `ssh macbook-air-sergey`, `ssh sergey`,
   `ssh likanion-computer` — без пароля и без IP-адресов.
 
 Работать можно с любого компьютера сети: каждый одновременно и «основной», и хост для чужих сборок.
@@ -19,7 +19,10 @@ Windows подключается своей строкой установки д
 - IP-адреса нигде не записаны. Компьютеры находят друг друга широковещательным запросом в локальной сети,
   и каждый отвечает своим именем, свободной RAM и версией агента. Поэтому смена IP ничего не ломает.
 - Имя компьютера в сети (алиас) — его hostname до первой точки в нижнем регистре: `MacBookAir.Dlink` →
-  `macbookair`. `python3 ~/defold_test_host/test_host.py hosts` показывает все алиасы.
+  `macbookair`. `python3 ~/defold_test_host/test_host.py hosts` показывает все алиасы. macOS может сама
+  сменить hostname (так `macbookair` стал `macbook-air-sergey`), поэтому скрипты сборки ищут Mac по ОС, а не по
+  алиасу: `build_shell/helpers/mac_alias.py` печатает алиас Mac, дописывает его в `~/.ssh/config` и принимает
+  ключ хоста.
 - SSH: при установке компьютер создаёт ключ `~/.ssh/lan_hosts`, кладёт его в `authorized_keys` всех
   найденных компьютеров и забирает их ключи себе. Каждый компьютер сам дописывает в `~/.ssh/config`
   блок `# >>> defold_test_host` с записью `Host <алиас>` на каждый компьютер. Вместо адреса там
@@ -112,7 +115,7 @@ python3 ~/defold_test_host/test_host.py hosts
 
 ```text
 this computer (sergey, Linux): 11631 of 31943 MB free, a test instance needs 6144 MB
-macbookair: MacBookAir.Dlink (192.168.0.32, Darwin) 10297 MB free of 16384 MB, version 3
+macbook-air-sergey: MacBook-Air-Sergey.local (192.168.0.32, Darwin) 10297 MB free of 16384 MB, version 3
     most memory: com.apple.WebKit.WebContent 396 MB, Telegram 265 MB, Finder 124 MB
 likanion-computer: likanion-computer (192.168.0.93, Linux) 10783 MB free of 31833 MB, version 3
     most memory: cursor 3704 MB, Isolated Web Co 3605 MB, figma-linux 3418 MB
@@ -120,7 +123,7 @@ likanion-computer: likanion-computer (192.168.0.93, Linux) 10783 MB free of 3183
 add a computer: bash -c "$(curl -fsSL http://192.168.0.33:47800/install.sh)"
 ```
 
-И SSH: `ssh macbookair uname -a` отвечает без пароля.
+И SSH: `ssh macbook-air-sergey uname -a` отвечает без пароля.
 
 Пробная сборка на конкретном компьютере (из worktree):
 

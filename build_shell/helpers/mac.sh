@@ -1,10 +1,11 @@
-# The home Mac the iOS packages are built on over ssh (`ssh macbookair`, md/shared/TEST_HOSTS.md), shared
+# The home Mac the iOS packages are built on over ssh (md/shared/TEST_HOSTS.md), found in the LAN by its
+# OS (helpers/mac_alias.py), not by its alias, which follows the hostname macOS may change; shared
 # by every project that builds for iOS. Sourced after build_helpers.sh; the project values (mac_checkout,
 # ios_* certificates, identities and profiles, store_api_dir) come from project.conf. The commit goes to ~/<mac_checkout>
 # on the Mac by git push, bob.jar by scp; the signing material only lives for the build, in a throwaway
 # keychain (release/helpers/setup_ios_signing.sh). The Mac login keychain is locked in an ssh session.
 
-mac=macbookair
+mac=$(python3 "$(dirname "${BASH_SOURCE[0]}")/mac_alias.py")
 mac_defold_version=$(basename "$(dirname "$bob")")
 
 # $1 profile name, $2 profile type; through the App Store Connect API of store_api_dir (project.conf)
