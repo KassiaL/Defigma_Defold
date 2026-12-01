@@ -48,9 +48,11 @@ git_current_branch() {
 	git -C "$directory_defold_project" rev-parse --abbrev-ref HEAD
 }
 
+working_tree_pathspec=(. ':!build_shell/helpers/build_servers.conf' ':!build_shell/helpers/build_servers_auto.conf')
+
 require_clean_working_tree() {
 	local status
-	status=$(git -C "$directory_defold_project" status --porcelain -- . ':!build_shell/helpers/build_servers.conf' ':!build_shell/helpers/build_servers_auto.conf')
+	status=$(git -C "$directory_defold_project" status --porcelain -- "${working_tree_pathspec[@]}")
 	if [ -n "$status" ]; then
 		echo "error: working tree is not clean; commit or stash changes before building" >&2
 		printf '%s\n' "$status" >&2
@@ -58,11 +60,23 @@ require_clean_working_tree() {
 	fi
 }
 
+# A script that started from a clean tree leaves it clean, whether it finished, failed or was interrupted:
+# the builds rewrite tracked files (project_build_start) that nothing else puts back, and a failed release
+# leaves its version bump behind. Everything it meant to keep is committed by then.
+restore_clean_working_tree() {
+	git -C "$directory_defold_project" restore --source=HEAD --staged --worktree -- "${working_tree_pathspec[@]}"
+	git -C "$directory_defold_project" clean -fdq -- "${working_tree_pathspec[@]}"
+}
+
+restore_clean_working_tree_on_exit() {
+	trap 'set +e; restore_clean_working_tree' EXIT
+}
+
 # The https remote only reads from here, so the RELEASE and LIVEUPDATE commits go over ssh.
 push_head_over_ssh() {
 	local remote
 	remote="git@github.com:$(git -C "$directory_defold_project" remote get-url origin | sed -E 's#.*github\.com[:/]##; s#\.git$##').git"
-	GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github -o IdentitiesOnly=yes" git -C "$directory_defold_project" push "$remote" "HEAD:refs/heads/$(git_current_branch)"
+	GIT_SSH_COMMAND="ssh -i $HOME/defold_projects/API/github -o IdentitiesOnly=yes" git -C "$directory_defold_project" push "$remote" "HEAD:refs/heads/$(git_current_branch)"
 }
 
 require_git_branch() {

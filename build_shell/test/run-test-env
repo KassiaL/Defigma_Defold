@@ -8,7 +8,7 @@
 #   exists on the desktop at all: no window, no focus change, no input stealing.
 #
 # HOW IT WORKS
-#   - Each environment NAME is one Xvfb server (a virtual X display living only in memory). The
+#   - Each environment NAME is an Xvfb server (a virtual X display living only in memory). The
 #     display number is picked by Xvfb itself (-displayfd), so parallel instances never collide.
 #   - Xvfb alone only offers Mesa llvmpipe (software OpenGL): Dexfut ran at 14-19 fps there with
 #     ~630% CPU per instance. So OpenGL is redirected to the real GPU with VirtualGL's EGL back end
@@ -19,6 +19,10 @@
 #     Direct3D 12 instead (GALLIUM_DRIVER=d3d12, /dev/dxg), with the same invisible Xvfb display.
 #     WSLg mounts /tmp/.X11-unix read-only, so Xvfb listens on its abstract socket only there.
 #   - Xvfb runs with -terminate: it exits by itself when its last client (the game) disconnects.
+#   - Every command gets a fresh Xvfb, and NAME points at the newest one (--display, --list, --stop).
+#     A display is never reused: a relaunch stops the previous game without waiting for it, so its
+#     Xvfb is still up and would exit under the new game the moment the old one disconnects. The
+#     previous Xvfb of NAME is left to exit with its last client; one without clients is killed.
 #   - The automation bridge drives the game over its HTTP port, so input and screenshots work
 #     without any window manager or focus. Tools that talk to X for an instance (xdotool, ffmpeg
 #     x11grab, tools/motion/capture.py) must use that instance's DISPLAY (see --display).
@@ -172,12 +176,22 @@ start_display() {
 	die "Xvfb did not start, see $state_dir/$env_name.log"
 }
 
+xvfb_client_count() { ss -xpH state established | grep -c "pid=$1,"; }
+
+retire_display() {
+	local env_name=$1 pid
+	running_display "$env_name" >/dev/null || return 0
+	pid=$(cat "$(pid_file "$env_name")")
+	[ "$(xvfb_client_count "$pid")" -gt 0 ] || kill "$pid"
+}
+
 ensure_display() {
 	local env_name=$1
 	mkdir -p "$state_dir"
 	exec 9>"$state_dir/$env_name.lock"
 	flock 9
-	running_display "$env_name" >/dev/null || start_display "$env_name"
+	retire_display "$env_name"
+	start_display "$env_name"
 	start_sinks "$env_name"
 	running_display "$env_name"
 	flock -u 9

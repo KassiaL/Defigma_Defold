@@ -108,6 +108,8 @@ namespace defigma
         float                     height;
         bool                      clipped;
         Poly                      clip;
+        Vec2                      split;
+        Vec2                      stretch;
     };
 
     // ---------------------------------------------------------------- JSON
@@ -357,6 +359,8 @@ namespace defigma
         desc.arc_start = 0.0f;
         desc.arc_sweep = 100.0f;
         desc.arc_ratio = 0.0f;
+        desc.design_width = 0.0f;
+        desc.design_height = 0.0f;
     }
 
     static void ReadNumbers(const JsonValue* value, std::vector<float>& out)
@@ -1626,10 +1630,20 @@ namespace defigma
     }
 
 
+    static float StretchCoordinate(float value, float split, float stretch)
+    {
+        return value > split ? value + stretch : value;
+    }
+
+    static Vec2 DesignPoint(const Builder& builder, float x, float y)
+    {
+        Vec2 p = { StretchCoordinate(x, builder.split.x, builder.stretch.x), builder.height - StretchCoordinate(y, builder.split.y, builder.stretch.y) };
+        return p;
+    }
+
     static Vec2 PathPoint(const Builder& builder, const std::vector<float>& values, size_t index)
     {
-        Vec2 p = { values[index], builder.height - values[index + 1] };
-        return p;
+        return DesignPoint(builder, values[index], values[index + 1]);
     }
 
     static Vec2 OutwardNormal(const Vec2& a, const Vec2& b)
@@ -1741,14 +1755,14 @@ namespace defigma
         builder.out = &out;
         builder.width = width;
         builder.height = height;
+        builder.split.x = desc.design_width * 0.5f;
+        builder.split.y = desc.design_height * 0.5f;
+        builder.stretch.x = desc.design_width > 0.0f ? width - desc.design_width : 0.0f;
+        builder.stretch.y = desc.design_height > 0.0f ? height - desc.design_height : 0.0f;
         builder.clipped = desc.clip.size() >= 6;
         builder.clip.count = 0;
         for (size_t i = 0; builder.clipped && i + 1 < desc.clip.size() && builder.clip.count < MAX_POLY_POINTS; i += 2)
-        {
-            builder.clip.points[builder.clip.count].x = desc.clip[i];
-            builder.clip.points[builder.clip.count].y = height - desc.clip[i + 1];
-            ++builder.clip.count;
-        }
+            builder.clip.points[builder.clip.count++] = DesignPoint(builder, desc.clip[i], desc.clip[i + 1]);
         if (desc.kind == SHAPE_PATH)
         {
             for (size_t i = 0; i < desc.fills.size(); ++i)

@@ -1,4 +1,5 @@
 #include <string.h>
+#include <string>
 #include <memory>
 
 #include <assert.h>
@@ -12,6 +13,8 @@
 #include <dmsdk/script/script.h>
 
 #include <defigma/shape_geometry.h>
+
+#include "gui_shadow.h"
 
 namespace dmDefigma
 {
@@ -27,6 +30,7 @@ namespace dmDefigma
     static const dmhash_t PROPERTY_ARC_START     = dmHashString64("arc_start");
     static const dmhash_t PROPERTY_ARC_SWEEP     = dmHashString64("arc_sweep");
     static const dmhash_t PROPERTY_ARC_RATIO     = dmHashString64("arc_ratio");
+    static const dmhash_t PROPERTY_SHADOW        = dmHashString64("shadow");
 
     typedef std::vector<defigma::ShapeVertex> ShapeVertices;
 
@@ -36,6 +40,9 @@ namespace dmDefigma
         std::shared_ptr<const ShapeVertices>      m_Vertices;
         float                                     m_BuiltWidth;
         float                                     m_BuiltHeight;
+        std::shared_ptr<const ShadowDesc>         m_Shadow;
+        std::string                               m_ShadowJson;
+        ShadowSlot                                m_ShadowSlot;
     };
 
     static const char* GetStringProperty(dmGui::HScene scene, dmGui::HNode node, dmhash_t key)
@@ -70,8 +77,34 @@ namespace dmDefigma
         return property.m_Vector4;
     }
 
+    // `shape` = "shadow": the blurred outline of an image, drawn from a texture the scene shares.
+    static bool LoadShadow(ShapeNode* shape, dmGui::HScene scene, dmGui::HNode node, const char* node_id)
+    {
+        if (strcmp(GetStringProperty(scene, node, PROPERTY_SHAPE), "shadow") != 0)
+        {
+            shape->m_Shadow.reset();
+            shape->m_ShadowSlot.atlas.reset();
+            return false;
+        }
+        const char* json = GetStringProperty(scene, node, PROPERTY_SHADOW);
+        if (shape->m_Shadow && shape->m_ShadowJson == json)
+            return true;
+        std::shared_ptr<ShadowDesc> desc = std::make_shared<ShadowDesc>();
+        if (!ParseShadow(json, *desc))
+        {
+            dmLogError("DefigmaShape '%s': invalid shadow", node_id);
+            desc->outline.clear();
+        }
+        shape->m_Shadow = desc;
+        shape->m_ShadowJson = json;
+        shape->m_ShadowSlot.atlas.reset();
+        return true;
+    }
+
     static void LoadDesc(ShapeNode* shape, dmGui::HScene scene, dmGui::HNode node, const char* node_id)
     {
+        if (LoadShadow(shape, scene, node, node_id))
+            return;
         std::shared_ptr<defigma::ShapeDesc> desc = std::make_shared<defigma::ShapeDesc>();
         defigma::ResetShapeDesc(*desc);
         desc->kind = defigma::ParseShapeKind(GetStringProperty(scene, node, PROPERTY_SHAPE));
@@ -85,6 +118,9 @@ namespace dmDefigma
         desc->arc_sweep = GetNumberProperty(scene, node, PROPERTY_ARC_SWEEP, desc->arc_sweep);
         desc->arc_ratio = GetNumberProperty(scene, node, PROPERTY_ARC_RATIO, desc->arc_ratio);
         desc->stroke_align = defigma::ParseStrokeAlign(GetStringProperty(scene, node, PROPERTY_STROKE_ALIGN));
+        dmVMath::Vector4 design_size = dmGui::GetNodeProperty(scene, node, dmGui::PROPERTY_SIZE);
+        desc->design_width = design_size.getX();
+        desc->design_height = design_size.getY();
         if (!defigma::ParsePaints(GetStringProperty(scene, node, PROPERTY_FILLS), desc->fills))
             dmLogError("DefigmaShape '%s': invalid fills", node_id);
         if (!defigma::ParsePaints(GetStringProperty(scene, node, PROPERTY_STROKES), desc->strokes))
@@ -130,6 +166,35 @@ namespace dmDefigma
         LoadDesc((ShapeNode*)nodectx->m_NodeData, nodectx->m_Scene, nodectx->m_Node, node_desc->m_Id ? node_desc->m_Id : "");
     }
 
+    static void GetShadowVertices(const ShadowSlot& slot, dmArray<uint8_t>& vertices)
+    {
+        if (!slot.atlas)
+            return;
+        const float corners[6][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 0 }, { 1, 1 }, { 0, 1 } };
+        uint32_t byte_count = 6 * sizeof(defigma::ShapeVertex);
+        vertices.SetCapacity(byte_count);
+        vertices.SetSize(byte_count);
+        defigma::ShapeVertex* out = (defigma::ShapeVertex*)vertices.Begin();
+        for (int i = 0; i < 6; ++i)
+        {
+            float x = corners[i][0];
+            float y = corners[i][1];
+            defigma::ShapeVertex vertex = { { x, y, 0.0f }, { slot.uv[0] + (slot.uv[2] - slot.uv[0]) * x, slot.uv[3] + (slot.uv[1] - slot.uv[3]) * y }, { 1.0f, 1.0f, 1.0f, 1.0f }, 0.0f };
+            out[i] = vertex;
+        }
+    }
+
+    static ShadowSlot* ShadowSlotOf(dmGui::HScene scene, dmGui::HNode node, const ShadowDesc** desc)
+    {
+        if (g_CustomType == 0 || dmGui::GetNodeCustomType(scene, node) != g_CustomType)
+            return 0;
+        ShapeNode* shape = (ShapeNode*)dmGui::GetNodeCustomData(scene, node);
+        if (!shape->m_Shadow)
+            return 0;
+        *desc = shape->m_Shadow.get();
+        return &shape->m_ShadowSlot;
+    }
+
     static void GuiGetVertices(const dmGameSystem::CustomNodeCtx* nodectx, uint32_t decl_size, dmBuffer::StreamDeclaration* decl, uint32_t struct_size, dmArray<uint8_t>& vertices)
     {
         DM_PROFILE("DefigmaShape");
@@ -139,6 +204,11 @@ namespace dmDefigma
             return;
         }
         ShapeNode* shape = (ShapeNode*)nodectx->m_NodeData;
+        if (shape->m_Shadow)
+        {
+            GetShadowVertices(shape->m_ShadowSlot, vertices);
+            return;
+        }
         dmVMath::Vector4 size = dmGui::GetNodeProperty(nodectx->m_Scene, nodectx->m_Node, dmGui::PROPERTY_SIZE);
         float width = size.getX();
         float height = size.getY();
@@ -160,6 +230,13 @@ namespace dmDefigma
 
     static void GuiUpdate(const dmGameSystem::CustomNodeCtx* nodectx, float dt)
     {
+        ShapeNode* shape = (ShapeNode*)nodectx->m_NodeData;
+        if (!shape->m_Shadow)
+            return;
+        if (!shape->m_ShadowSlot.atlas)
+            BuildSceneShadows(nodectx->m_Scene, ShadowSlotOf);
+        else if (!IsShadowTextureCurrent(nodectx->m_Scene, nodectx->m_Node, shape->m_ShadowSlot))
+            ApplyShadowTexture(nodectx->m_Scene, nodectx->m_Node, shape->m_ShadowSlot);
     }
 
     static ShapeNode* CheckShapeNode(lua_State* L, dmGui::HScene* out_scene, dmGui::HNode* out_node)
@@ -260,8 +337,26 @@ namespace dmDefigma
         return 3;
     }
 
+    static int LuaShadowStats(lua_State* L)
+    {
+        const ShadowStats& stats = LastShadowStats();
+        lua_newtable(L);
+        lua_pushnumber(L, stats.shadows);
+        lua_setfield(L, -2, "shadows");
+        lua_pushnumber(L, stats.width);
+        lua_setfield(L, -2, "width");
+        lua_pushnumber(L, stats.height);
+        lua_setfield(L, -2, "height");
+        lua_pushnumber(L, stats.raster_ms);
+        lua_setfield(L, -2, "raster_ms");
+        lua_pushnumber(L, stats.upload_ms);
+        lua_setfield(L, -2, "upload_ms");
+        return 1;
+    }
+
     static const luaL_reg LUA_FUNCTIONS[] =
     {
+        { "shadow_stats", LuaShadowStats },
         { "set_arc", LuaSetArc },
         { "set_sweep", LuaSetSweep },
         { "get_arc", LuaGetArc },

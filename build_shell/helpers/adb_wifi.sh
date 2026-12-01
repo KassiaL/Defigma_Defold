@@ -19,37 +19,102 @@ usage() {
 	exit 2
 }
 
-wireless_debugging_address() {
-	local candidates
-	candidates="$(adb devices | awk 'NR > 1 && $2 == "device" && ($1 ~ /:[0-9]+$/ || $1 ~ /_adb-tls-connect/) { print $1 }')"
-	if [[ -z "$candidates" ]]; then
-		for _ in 1 2 3 4 5; do
-			candidates="$(adb mdns services | awk '/_adb-tls-connect\._tcp/ { print $NF }' | sort -u)"
-			[[ -n "$candidates" ]] && break
-			sleep 1
-		done
-	fi
-	[[ -n "$candidates" ]] || fail 'Phone not found: enable Wireless debugging, pair it, or pass --address <ip:port>'
-	[[ "$candidates" != *$'\n'* ]] || fail 'Several Wi-Fi phones found: pass --address <ip:port>'
-	printf '%s\n' "$candidates"
+connected_wifi_phones() {
+	adb devices | awk 'NR > 1 && $2 == "device" && ($1 ~ /:[0-9]+$/ || $1 ~ /_adb-tls-connect/) { print $1 }'
 }
 
-connect_phone() {
-	local requested="${1:-${ANDROID_SERIAL:-}}"
-	adb start-server >&2
-	address="${requested:-$(wireless_debugging_address)}"
-	[[ "$address" =~ ^[^[:space:]]+:[0-9]+$ || "$address" == *._adb-tls-connect._tcp* ]] || fail 'Expected a Wi-Fi address <ip:port>'
-	if [[ "$address" =~ :[0-9]+$ ]]; then
-		adb connect "$address" >&2
+mdns_services() {
+	"$project_root/build_shell/helpers/adb_mdns.py" "$@"
+}
+
+advertised_wifi_services() {
+	mdns_services _adb-tls-connect._tcp 3 | sed -E 's/ \([0-9]+\)( [^ ]+)$/\1/' | sort -u
+}
+
+ask_address() {
+	[[ -t 0 ]] || return 1
+	local address
+	read -rp 'Wireless debugging address <ip:port> (the main Wireless debugging screen): ' address
+	[[ -n "$address" ]] || return 1
+	printf '%s\n' "$address"
+}
+
+single_line_or_fail() {
+	[[ -n "$2" ]] || fail 'Phone not found: enable Wireless debugging, pair it, or pass --address <ip:port>'
+	[[ "$2" != *$'\n'* ]] || fail "$1: pass --address <ip:port>"$'\n'"$2"
+}
+
+wireless_debugging_addresses() {
+	local connected services
+	connected="$(connected_wifi_phones)"
+	if [[ -n "$connected" ]]; then
+		single_line_or_fail 'Several Wi-Fi phones connected' "$connected"
+		printf '%s\n' "$connected"
+		return 0
 	fi
-	for _ in 1 2 3 4 5; do
-		if [[ "$(adb -s "$address" get-state 2>/dev/null || true)" == device ]]; then
-			export ANDROID_SERIAL="$address"
+	services="$(advertised_wifi_services)"
+	if [[ -z "$services" ]]; then
+		ask_address && return 0
+	fi
+	single_line_or_fail 'Several Wi-Fi phones found' "$(cut -d' ' -f1 <<<"$services" | sort -u)"
+	cut -d' ' -f2 <<<"$services"
+}
+
+try_connect() {
+	[[ "$1" =~ ^[^[:space:]]+:[0-9]+$ || "$1" == *._adb-tls-connect._tcp* ]] || fail "Expected a Wi-Fi address <ip:port>, got $1"
+	if [[ "$1" =~ :[0-9]+$ ]]; then
+		adb connect "$1" >&2 || true
+	fi
+	for _ in 1 2 3; do
+		if [[ "$(adb -s "$1" get-state 2>/dev/null || true)" == device ]]; then
+			export ANDROID_SERIAL="$1"
 			return 0
 		fi
 		sleep 1
 	done
-	fail "Phone $address is unavailable: check pairing and the Wireless debugging port"
+	adb disconnect "$1" >/dev/null 2>&1 || true
+	return 1
+}
+
+advertised_pairing_address() {
+	mdns_services _adb-tls-pairing._tcp 1 | awk '{ print $NF; exit }'
+}
+
+pair_interactively() {
+	[[ -t 0 ]] || return 1
+	local address="" code
+	printf 'The phone refuses this PC (pairing lost). On the phone: Wireless debugging -> Pair device with pairing code.\n' >&2
+	for _ in $(seq 60); do
+		address="$(advertised_pairing_address)"
+		[[ -n "$address" ]] && break
+	done
+	[[ -n "$address" ]] || read -rp 'Pairing address <ip:port>: ' address
+	read -rp "Pairing code for $address: " code
+	adb pair "$address" "$code" >&2
+}
+
+connect_any() {
+	local address
+	while read -r address; do
+		try_connect "$address" && return 0
+	done <<<"$1"
+	return 1
+}
+
+connect_phone() {
+	local requested="${1:-${ANDROID_SERIAL:-}}" addresses
+	adb start-server >&2
+	addresses="${requested:-$(wireless_debugging_addresses)}"
+	connect_any "$addresses" && return 0
+	if pair_interactively; then
+		connect_any "${requested:-$(wireless_debugging_addresses)}" && return 0
+	fi
+	local asked
+	while asked="$(ask_address)"; do
+		connect_any "$asked" && return 0
+		printf 'No phone at %s\n' "$asked" >&2
+	done
+	fail "Phone unavailable at $(tr '\n' ' ' <<<"$addresses"): check pairing and the Wireless debugging port"
 }
 
 case "${1:-connect}" in

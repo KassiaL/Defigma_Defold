@@ -28,3 +28,13 @@ function defigma_shape.set_paints(node, fills, strokes) end
 ---@return string fills
 ---@return string strokes
 function defigma_shape.get_paints(node) end
+
+---@class defigma_shape.shadow_stats
+---@field shadows number
+---@field width number
+---@field height number
+---@field raster_ms number
+---@field upload_ms number
+
+---@return defigma_shape.shadow_stats
+function defigma_shape.shadow_stats() end

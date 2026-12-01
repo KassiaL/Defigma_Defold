@@ -54,8 +54,41 @@ local function dispatch(self, hook)
 end
 
 ---@param self table
+---@param node_id string|hash
+---@param value any
+local function init_runtime_param(self, node_id, value)
+	for _, feature in ipairs(M.features) do
+		local callback = feature.init
+		if callback then
+			callback(self, node_id, value, self.defigma.state[feature])
+		end
+	end
+end
+
+---The params of every template instance of the screen, under the ids its nodes have in the screen.
+---@param self table
+---@param templates string[]
+local function register_template_params(self, templates)
+	local params = self.defigma.runtime_params
+	local registered = {}
+	for _, template in ipairs(templates) do
+		for node_id, value in pairs(data.load(gui.get_node(template .. "/" .. data.NODE_ID)).params) do
+			local id = hash(template .. "/" .. node_id)
+			if params[id] == nil then
+				params[id] = value
+				registered[#registered + 1] = id
+			end
+		end
+	end
+	for _, id in ipairs(registered) do
+		init_runtime_param(self, id, params[id])
+	end
+end
+
+---@param self table
 ---@param screen_id string
-function M.init(self, screen_id)
+---@param templates string[]? every template instance of the screen that carries a data node, nested ones as `outer/inner`
+function M.init(self, screen_id, templates)
 	local state = {}
 	for _, feature in ipairs(M.features) do
 		state[feature] = {}
@@ -74,6 +107,7 @@ function M.init(self, screen_id)
 	text_shadow.apply(screen_data.text_shadows, gui.get_node)
 	events.subscribe(WINDOW_EVENT, M.on_window_event, self)
 	dispatch(self, "init")
+	register_template_params(self, templates or {})
 end
 
 ---@param self table
@@ -109,12 +143,7 @@ function M.register_runtime_param(self, node_id, value)
 	local params = self.defigma.runtime_params
 	if params[node_id] ~= nil then return end
 	params[node_id] = value
-	for _, feature in ipairs(M.features) do
-		local callback = feature.init
-		if callback then
-			callback(self, node_id, value, self.defigma.state[feature])
-		end
-	end
+	init_runtime_param(self, node_id, value)
 end
 
 ---@param self table

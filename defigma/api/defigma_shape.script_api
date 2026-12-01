@@ -67,3 +67,10 @@
       type: string
     - name: strokes
       type: string
+  - name: shadow_stats
+    type: function
+    desc: The last build of image shadows (one texture per gui scene, built on the first update of its shadow nodes) - how many shadows it packed, the texture size and the time spent rasterising and blurring and uploading the texture.
+    returns:
+    - name: stats
+      type: table
+      desc: "{ shadows, width, height, raster_ms, upload_ms }"

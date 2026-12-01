@@ -16,8 +16,8 @@ Script generation: `python/sync_defigma.py`, documented in `python/sync_defigma.
 | `gradient.lua` | Text gradient (`linear_text`) application and transform math. |
 | `gradient_nodes.lua` | Registry of text gradient and text shadow nodes owned by one screen or widget: what is refreshed every frame and what on demand. |
 | `text_shadow.lua` | Writes the offset and the blur of every text shadow into its node. |
-| `materials/` | `shape` (every shape node) and the text materials `linear_text`, `text_shadow`, `linear_text_shadow`; `*.glsl` are the parts they share through `#include`. There is no box gradient or shadow material any more. |
-| `ext.manifest`, `src/` | Native extension: the `DefigmaShape` custom GUI node type. |
+| `materials/` | `shape` (every shape node), `image_shadow` (shadow nodes of images) and the text materials `linear_text`, `text_shadow`, `linear_text_shadow`; `*.glsl` are the parts they share through `#include`. There is no box gradient or shadow material any more. |
+| `ext.manifest`, `src/` | Native extension: the `DefigmaShape` custom GUI node type; `src/gui_shadow.cpp` rasterises, blurs and packs the image shadows. |
 | `commonsrc/`, `include/defigma/` | Shape geometry and property parsing, shared by the engine and the editor library. |
 | `pluginsrc/` | Editor library entry points (`DefigmaShape_Build`) and the bob plugin that registers the custom type. |
 | `plugins/` | Built editor libraries per platform and the bob plugin jar. |
@@ -68,7 +68,7 @@ The id `defigma_data` is reserved — an exported Figma object with that id fail
 Required by every generated `.gui_script` as `defigma` and called from every hook:
 
 ```lua
-defigma.init(self, SCREEN_ID)                             -- after monarch.add_listener()
+defigma.init(self, SCREEN_ID, TEMPLATES)                  -- after monarch.add_listener()
 defigma.on_message(self, message_id, message, sender)     -- last in on_message
 defigma.on_input(self, action_id, action)
 defigma.update(self, dt)
@@ -78,6 +78,14 @@ defigma.final(self)
 
 It loads the data node, applies gradients and text shadows, and dispatches `params` to registered
 features. It has no dependency on any feature or on the localization layer.
+
+`TEMPLATES` (optional) lists every template instance of the screen whose `.gui` has a data node,
+nested ones as `outer/inner`; the project's sync script writes it into the generated `.gui_script`.
+A template keeps its `params` in its own data node, so `defigma.init` reads the `params` of each
+listed instance and registers them as runtime params under the ids the nodes have in the screen
+(`outer/inner/title`): a feature tag inside a template works in every screen that holds it, without
+code in the widget. Nodes cloned from a template at runtime are not covered (see "Cloning RTL
+nodes").
 
 Also exposes:
 
@@ -154,8 +162,8 @@ Several scrolls can be bound to one registry — a node moved by nested scrolls 
 
 ## Text shadows
 
-Defigma exports the first two visible drop shadows of a Figma text; the shadows of images are not
-exported yet. Figma stacks the effects of a layer in list order, the first one lowest, and a
+Defigma exports the first two visible drop shadows of a Figma text; the shadows of images are drawn
+by shape nodes (see [Image shadows](#image-shadows)). Figma stacks the effects of a layer in list order, the first one lowest, and a
 multi-layer Defold font draws the shadow layer of every glyph, then the outline layer, then the
 face: the first shadow takes the shadow layer, the second one the outline layer. Three things carry
 them:
@@ -224,8 +232,67 @@ Limits:
   Figma blur 8 on a text of 22 px and more, a glow of 16 on a text of 44 px; a wider one is cut at
   the edge of the glyph quad.
 - A third shadow and inner shadows are not exported, and a text with two shadows loses its stroke.
+- The 18 px of padding leave a 32 px font about 3.5 levels of the 8-bit distance field per font pixel:
+  scaled up, the face of a shadow font gets a ladder on its diagonals, with the shadow on or off. Averaging
+  taps in the shader only melts the glyph; the fix is a bigger font for big texts.
 - The shadows of neighbouring letters are mixed by alpha blending instead of added, which only
   matters where both are dense.
+
+## Image shadows
+
+A visible drop shadow on an atlas image placed in a screen (a `TYPE_BOX` instance: a coin, a pack, a
+badge) is exported as a `DefigmaShape` node right under the image, with `shape` = `shadow` and
+material `image_shadow`. The exporter (`~/figma_plugins/Defigma`) renders the instance without effects at 1x, grows its alpha by the spread, traces the 50%
+contour (marching squares) and simplifies it to at most 80 points; the outline, the blur sigma
+(`0.43 x radius`) and the shadow box go into the `shadow` property. No image is written.
+
+The node takes the colour and alpha of the shadow (node colour), sits at the image moved by the
+offset along the screen axes (as in Figma, also for a rotated image), and is the image grown by
+`ceil(3 sigma + spread) + 1` px on every side, with the rotation, scale, pivot, anchors, adjust mode,
+layer and parent of the image. Several shadows give several nodes, the first one lowest; the node is
+`<image id>_drop_shadow` (`_drop_shadow2`, ...).
+
+At run time (`src/gui_shadow.cpp`) the first update of a shadow node builds the shadows of the whole
+scene at once: every shadow node of the scene without a texture is rasterised (even-odd, exact
+coverage along x, 4 samples per texel along y) at one texel per half sigma, blurred by three box
+passes per axis (a Gaussian to within a few levels), packed into one texture (shelf packing, a 1 texel
+gutter, power-of-two sides, at most 2048) and the nodes point at it with their own UV rectangle. The
+texture is a `LUMINANCE` texture (RGBA where the adapter lacks it), made with `dmGraphics::NewTexture` /
+`SetTexture` and handed to the nodes through `dmGui::SetNodeTexture(NODE_TEXTURE_TYPE_TEXTURE)` with a
+`dmGameSystem::TextureResource` the extension owns: no `gui.new_texture`, no resource, no DDF, no
+mipmaps. The nodes share it, `gui.clone` copies share it too, and it is deleted with the last node.
+Nodes that appear later without a texture get a texture of their own on their first update. A node
+without its texture draws nothing; when something else replaced its texture (a layout change), the
+next update sets it back.
+
+`gui.new_texture` goes through the resource system: the pixels are copied into a `TextureImage`,
+serialised into a DDF buffer, parsed again by `res_texture` and uploaded with `SetTextureAsync`, and
+the data comes from a Lua string the script built before. The extension skips all of that and uploads
+one small texture once per scene.
+
+Measured on a test frame of coins and packs (Dexfut, deleted after the measurement; six shadows,
+radius 8 to 50):
+
+| What | Result |
+|---|---|
+| Accuracy | outside the image the game matches Figma within mean 0.7/255, max 4/255 (pack shadow ring); vs a Gaussian blur of the full-resolution image alpha mean 0.1/255, max 5/255 |
+| Outline | coin 65 points, pack 8, ellipse 64; traced silhouette vs the alpha at 50%: IoU 0.998-1.0 |
+| Texture | one 512x512 `LUMINANCE` texture (256 KB) for the six; a radius-8 shadow of a 350x529 pack takes most of it (217x322 texels), a radius-24 coin shadow 35x35 |
+| Desktop (i5-12400F) | build of the six: rasterise + blur 0.9-1.9 ms, texture create + upload 0.06-0.11 ms, on the first frame of the screen; the open of the screen shows no spike over the same screen without shadows (max frame 9.7-19.6 ms vs 10.9-17.4 ms, both dominated by the collection load) |
+| GPU | one quad per shadow sampled once per pixel; the shadow texture is another texture, so a shadow between two images of one atlas splits their batch: up to +1 draw call per shadowed image |
+
+Limits:
+
+- The shadow is a sibling of the image, not a child (a child draws above it): code that moves,
+  scales, hides or fades the image by its id leaves the shadow as exported, and `gui.play_flipbook`
+  or `gui.set_texture` on the image keeps the old outline. Images the code swaps or animates need
+  their shadow handled in code.
+- "Show behind transparent areas" is ignored: the shadow under a translucent image shows through.
+- The cost of the build grows with the shadow area in texels: a small radius on a big image is the
+  expensive case (the 350x529 pack with radius 8 is about two thirds of the build).
+- A flipped instance, a `slice9` image and a shadowed image inside a template are not checked.
+- Figma itself draws the shadow of a clipping instance (every atlas instance clips) cut to a cross
+  around its box; the game draws the shadow of the silhouette, as Figma does for an ellipse or a group.
 
 ## Shape nodes
 
@@ -236,14 +303,15 @@ no Lua:
 
 | Property | Type | Meaning |
 |---|---|---|
-| `shape` | string | `rect` (default), `ellipse` or `path` |
+| `shape` | string | `rect` (default), `ellipse`, `path` or `shadow` (see [Image shadows](#image-shadows)) |
 | `corner_radius` | vector4 | top-left, top-right, bottom-right, bottom-left, Figma pixels |
 | `fills`, `strokes` | string | JSON array of paints: `{"type":"solid","color":[r,g,b,a]}` or `{"type":"linear"\|"radial","transform":[6],"stops":[[pos,r,g,b,a],...]}` with 1-64 stops; `transform` is the Figma `gradientTransform` |
 | `stroke_width`, `stroke_align` | number, string | `inside` (default), `center`, `outside` |
 | `effects` | string | JSON array: `{"type":"drop_shadow","offset":[x,y],"radius","spread","color","show_behind"}`, `{"type":"layer_blur","radius"}` |
-| `path` | string | `{"fill":{"polygons":[[x,y,...],...],"edges":[...]},"stroke":{...}}` in node pixels, Figma axes: convex pieces (the exporter writes at most 60 points, points past 96 are dropped) and the outline edges, which keep the filled side on the right |
+| `path` | string | `{"fill":{"polygons":[[x,y,...],...],"edges":[...]},"stroke":{...}}` in node pixels, Figma axes: convex pieces (the exporter writes at most 60 points, points past 96 are dropped) and the outline edges, which keep the filled side on the right. At a node size other than the one the node was loaded with, the path stretches like slice9 cut through its middle: the points of the right / bottom half move with the right / bottom edge, the others stay, so corners, chamfers and stroke widths keep their pixels (`gui.set_size` or a `size` tween morphs a panel; shrink it only as far as the two halves do not cross) |
 | `arc_start`, `arc_sweep`, `arc_ratio` | number | an ellipse arc with the Figma arc controls: start in degrees (clockwise from the right, as in Figma), sweep and ratio in percent; defaults 0 / 100 / 0 (a full ellipse). `corner_radius.x` rounds the arc corners like the Figma corner radius |
-| `clip` | string | JSON `[x,y,...]`, the convex outline of the `Clip content` frame in node pixels, Figma axes; every piece of the node is cut by it (hard edge); points past 96 are dropped |
+| `shadow` | string | only for `shape` = `shadow`: `{"width","height","sigma","outline":[[x,y,...],...]}`, the shadow box and the blur sigma in Figma pixels, the outline of the image in pixels of that box, Figma axes, loops filled even-odd |
+| `clip` | string | JSON `[x,y,...]`, the convex outline of the `Clip content` frame in node pixels, Figma axes; every piece of the node is cut by it (hard edge); points past 96 are dropped; it stretches with the node size like a `path` |
 
 A shape filled with one solid color is exported like a box: the fill color and its opacity are the
 node color and alpha, and `fills` is plain white. A stroke or a drop shadow of the same color (a rim,
@@ -271,8 +339,9 @@ NVIDIA driver (shader compilation on every proxy load) and the debug-build clone
 
 ### How it renders
 
-`GetVertices` builds the geometry once per node size (`commonsrc/shape_geometry.cpp`) and copies the
-cached vertices every frame; the engine applies the node transform, color and opacity. Nothing
+`GetVertices` builds the geometry once per node size (`commonsrc/shape_geometry.cpp`; the size the
+node was loaded with is kept as its design size in `ShapeDesc`, the editor preview leaves it 0 and
+draws the path as written) and copies the cached vertices every frame; the engine applies the node transform, color and opacity. Nothing
 depends on the node transform, so scrolls, animations and layouts need no refresh, and every shape
 node of one material batches into one draw call - the node carries no material constants.
 
@@ -340,6 +409,7 @@ defigma_shape.set_arc(node, start, sweep, ratio)          -- degrees, percent, p
 local start, sweep, ratio = defigma_shape.get_arc(node)
 defigma_shape.set_paints(node, fills, strokes)            -- JSON arrays, the fills / strokes format
 local fills, strokes = defigma_shape.get_paints(node)
+local stats = defigma_shape.shadow_stats()                 -- the last shadow build: shadows, width, height, raster_ms, upload_ms
 ```
 
 `set_arc` / `set_sweep` replace the node's arc (a full ellipse node becomes an arc) and rebuild only
@@ -563,7 +633,8 @@ which the home screen already lags). Tools: `tools/` (see `tools/README.md`).
   gradients, round-cap path strokes and long lists of cloned shapes multiply it. Count before a
   list of dozens of shapes goes into a scroll (`tools/geometry/vertex_count.cpp`).
 - **Not drawn by a shape**: image fills, background blur, inner shadow, blend modes, angular and
-  diamond gradients, blur and shadows of a `path`. They silently
+  diamond gradients, blur and shadows of a `path` (the drop shadow of an atlas image is, see
+  [Image shadows](#image-shadows)). They silently
   disappear from the node: put such elements into an atlas.
 - **Stencil.** A shape node is a rectangle rounded by the shader, so as a stencil clipper it cuts a
   square. Round masks stay `TYPE_PIE` (metadata, `Defigma_EN.md` "Pie Nodes"). The `clip` property
@@ -646,16 +717,37 @@ state, so anything a feature wrote into a node transform has to be re-applied th
 
 ## `rtl.lua`
 
-Reacts to `{"custom_parameters":"rtl"}` by negating the node's own `scale.x` while a right-to-left
-locale is active. No extra nodes are created and the hierarchy is untouched.
+Reacts to `{"custom_parameters":"rtl"}` while a right-to-left locale is active. Where the
+mirroring is kept depends on the node:
+
+- A node with children (a frame, a template root, a popup panel, the screen wrapper `rtl`) gets an
+  empty box node of its own between it and its children, created once on `init`, and that node
+  carries the mirroring. Code that scales, animates, clones or re-parents the container (cards,
+  popup show animations, druid texts fitting their box) never touches it, so it cannot wipe the
+  flip. Each such node has an id of its own and keeps the world direction it was made for, counted
+  on `init` from the authored tree: every tag flips once more, so a tag with no tagged ancestor
+  (the screen wrapper `rtl`) mirrors, a tag inside it restores `+1`, a tag inside that one mirrors
+  again (a pack-wide frame inside a restored template moves its `pack_i2` to the other side, and a
+  tag on `pack_i2` restores its look). The tags of the template instances are registered all at
+  once before their `init`, so the count does not depend on the order. Clones copy the id, and
+  `gui.set_parent` (wrapped by the module) re-applies the direction of every such node under a
+  moved node, so a prototype cloned into another mirrored container keeps its left-to-right look.
+- A node without children (an atlas image, a shape, a text) negates its own `scale.x`.
 
 The authored `scale` — and, for text nodes, the authored `pivot` — is captured into `state` on `init`
-and re-captured on `layout_changed`, where Defold restores nodes to their editor state. Switching
-back to a left-to-right locale writes those values back, so the node returns exactly to how it was
-exported.
+and re-captured on `layout_changed`, where Defold restores nodes to their editor state. Only the sign
+of x is written: the magnitude stays what the node has now, so a text a text component shrank to fit
+its box keeps that size. Switching back to a left-to-right locale writes the authored sign and pivot
+back and sets every content node to `+1`.
+
+`rtl.is_rtl()` tells whether the current language is right-to-left, `rtl.is_rtl_language(code)`
+whether a given one is.
 
 Scale composes down the hierarchy, so a tag inside an already mirrored subtree flips back to a world
-scale of `+1`. That is how artwork and text stay readable inside a mirrored container.
+scale of `+1`. That is how artwork and text stay readable inside a mirrored container. A tagged
+template instance is mirrored on its `<id>/root` (the exporter writes the tag there): the template
+node stays at the origin of its parent, so a flip there would carry the instance back to its
+left-to-right place.
 
 ### Text pivots
 
@@ -686,9 +778,11 @@ Adding another RTL locale is one entry in `RTL_LANGUAGES`.
 
 ### Cloning RTL nodes
 
-The exported RTL node is registered from `defigma_data`, but a clone has a generated id and is not
-registered automatically. Keep the source RTL node handle, obtain its clone from the table returned
-by `gui.clone_tree`, restore the authored scale, and register the generated id:
+A clone of a tagged container needs nothing: its content node is cloned with it and keeps its
+direction wherever the clone is moved with `gui.set_parent`. A clone of a tagged node without
+children copies the negated scale but is not registered; register its generated id when the clone
+has to follow later language switches. Restore the authored scale before `track`, or the negated one
+is captured as the baseline and mirrored a second time:
 
 ```lua
 local defigma_rtl = require("defigma.rtl")
@@ -705,12 +799,13 @@ local function clone_rtl_tree(self, template, template_rtl)
 end
 ```
 
-Do not depend on exported names such as `note_rtl3`: find or store the source node during template
-initialization and use `gui.get_id(template_rtl)` as the `clone_tree` key.
+`rtl.content_of(node)` returns the content node of a tagged container (the node itself when it has none):
+code that adds nodes to such a container at runtime (a grid filled with cloned buttons) parents them
+there, not onto the container, or they skip the mirroring its pre-placed children get.
 
-Restoring the authored scale before `track` is required when cloning in an RTL locale. The source
-node may already have `scale.x` negated; tracking that transformed scale would capture the wrong
-baseline and mirror it a second time.
+`track` also counts again the direction kept by every tagged node under the tracked one, along the chain
+they have now: a header authored inside a tagged page container and moved under a tracked root of its own
+keeps exactly the look its tags give it under that root, not the one the old ancestors gave.
 
 Unregister the generated id before deleting the cloned tree:
 

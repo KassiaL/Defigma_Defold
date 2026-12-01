@@ -51,6 +51,7 @@ upload_android() {
 enter_project_root
 require_git_branch "$release_branch"
 require_clean_working_tree
+restore_clean_working_tree_on_exit
 project_release_checks
 "$release_all_platforms_dir/bump_all_versions.sh"
 if [ "$upload_to_stores" = yes ]; then

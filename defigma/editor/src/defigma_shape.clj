@@ -87,7 +87,7 @@
      [x1 y1 0.0] [x0 y1 0.0]
      [x0 y1 0.0] [x0 y0 0.0]]))
 
-(g/defnk produce-shape-node-msg [shape-base-node-msg ^:raw shape ^:raw corner-radius ^:raw fills ^:raw strokes ^:raw stroke-width ^:raw stroke-align ^:raw effects ^:raw path ^:raw clip ^:raw arc-start ^:raw arc-sweep ^:raw arc-ratio]
+(g/defnk produce-shape-node-msg [shape-base-node-msg ^:raw shape ^:raw corner-radius ^:raw fills ^:raw strokes ^:raw stroke-width ^:raw stroke-align ^:raw effects ^:raw path ^:raw clip ^:raw shadow ^:raw arc-start ^:raw arc-sweep ^:raw arc-ratio]
   (assoc shape-base-node-msg
          :shape shape
          :corner-radius corner-radius
@@ -98,6 +98,7 @@
          :effects effects
          :path path
          :clip clip
+         :shadow shadow
          :arc-start arc-start
          :arc-sweep arc-sweep
          :arc-ratio arc-ratio))
@@ -159,6 +160,12 @@
             (dynamic label (g/constantly "Clip"))
             (value (gui/layout-property-getter clip))
             (set (gui/layout-property-setter clip)))
+  (property shadow g/Str (default "")
+            (static custom-property {:id "shadow" :protobuf-type :type-string})
+            (dynamic edit-type (gui/layout-property-edit-type shadow {:type g/Str}))
+            (dynamic label (g/constantly "Shadow"))
+            (value (gui/layout-property-getter shadow))
+            (set (gui/layout-property-setter shadow)))
   (property arc-start g/Num (default 0.0)
             (static custom-property {:id "arc_start" :protobuf-type :type-number})
             (dynamic edit-type (gui/layout-property-edit-type arc-start {:type g/Num}))
@@ -180,7 +187,7 @@
 
   (display-order (into gui/base-display-order
                        [:manual-size :enabled :visible :material :shape :corner-radius :fills :strokes :stroke-width :stroke-align
-                        :effects :path :clip :arc-start :arc-sweep :arc-ratio :color :alpha :inherit-alpha :layer :blend-mode :pivot :x-anchor :y-anchor :adjust-mode
+                        :effects :path :clip :shadow :arc-start :arc-sweep :arc-ratio :color :alpha :inherit-alpha :layer :blend-mode :pivot :x-anchor :y-anchor :adjust-mode
                         :clipping :visible-clipper :inverted-clipper]))
 
   (output node-msg g/Any :cached produce-shape-node-msg)

@@ -77,6 +77,8 @@ namespace defigma
         float                   arc_start;
         float                   arc_sweep;
         float                   arc_ratio;
+        float                   design_width;
+        float                   design_height;
     };
 
     struct ShapeVertex
