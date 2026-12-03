@@ -76,7 +76,7 @@ restore_clean_working_tree_on_exit() {
 push_head_over_ssh() {
 	local remote
 	remote="git@github.com:$(git -C "$directory_defold_project" remote get-url origin | sed -E 's#.*github\.com[:/]##; s#\.git$##').git"
-	GIT_SSH_COMMAND="ssh -i $HOME/defold_projects/API/github -o IdentitiesOnly=yes" git -C "$directory_defold_project" push "$remote" "HEAD:refs/heads/$(git_current_branch)"
+	GIT_SSH_COMMAND="ssh -i $HOME/API/github -o IdentitiesOnly=yes" git -C "$directory_defold_project" push "$remote" "HEAD:refs/heads/$(git_current_branch)"
 }
 
 require_git_branch() {
